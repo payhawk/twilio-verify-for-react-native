@@ -69,18 +69,24 @@ final class RelayNetworkProvider: NetworkProvider {
         guard urlRequest.httpMethod == "POST",
               let url = urlRequest.url,
               url.pathComponents.count >= 2,
-              url.pathComponents[url.pathComponents.count - 2] == challengesSegment,
-              let body = urlRequest.httpBody,
-              let authPayload = formValue(authPayloadKey, in: body) else {
+              url.pathComponents[url.pathComponents.count - 2] == challengesSegment else {
             return .passThrough
         }
-        lock.lock()
-        defer { lock.unlock() }
         let challengeSid = url.lastPathComponent
-        if let target = targets[challengeSid] {
-            return .relay(target, authPayload)
+        lock.lock()
+        let target = targets[challengeSid]
+        let relayed = target != nil || relayRequired.contains(challengeSid)
+        lock.unlock()
+        guard relayed else {
+            return .passThrough
         }
-        return relayRequired.contains(challengeSid) ? .refuse : .passThrough
+        // A relayed challenge's POST never reaches Twilio: no entry left, or an SDK body we don't know.
+        guard let target = target,
+              let body = urlRequest.httpBody,
+              let authPayload = formValue(authPayloadKey, in: body) else {
+            return .refuse
+        }
+        return .relay(target, authPayload)
     }
 
     // The SDK sends the update as a percent-encoded form body.

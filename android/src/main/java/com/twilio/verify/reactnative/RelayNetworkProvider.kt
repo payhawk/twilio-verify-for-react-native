@@ -61,16 +61,13 @@ class RelayNetworkProvider : NetworkProvider {
       segments[segments.size - 2] == CHALLENGES_SEGMENT
     ) segments.last() else null
 
-    if (challengeSid == null || authPayload == null) {
-      delegate.execute(request, success, error)
-      return
-    }
-    val target = targets[challengeSid]
+    val target = challengeSid?.let { targets[it] }
     when {
-      target != null -> relay(target, authPayload, success, error)
-      challengeSid in relayRequired ->
-        error(NetworkException(IllegalStateException("Relay no longer registered for this challenge")))
-      else -> delegate.execute(request, success, error)
+      challengeSid == null || (target == null && challengeSid !in relayRequired) ->
+        delegate.execute(request, success, error)
+      target != null && authPayload != null -> relay(target, authPayload, success, error)
+      // A relayed challenge's POST never reaches Twilio: no entry left, or an SDK body we don't know.
+      else -> error(NetworkException(IllegalStateException("Relay refused this challenge update")))
     }
   }
 
@@ -104,6 +101,8 @@ class RelayNetworkProvider : NetworkProvider {
       connection.requestMethod = HttpMethod.Post.method
       connection.connectTimeout = RELAY_CONNECT_TIMEOUT_MS
       connection.readTimeout = RELAY_READ_TIMEOUT_MS
+      // A redirect would carry the caller's headers to a URL it never chose.
+      connection.instanceFollowRedirects = false
       connection.doOutput = true
       connection.setRequestProperty("Content-Type", "application/json")
       target.headers.forEach { (key, value) -> connection.setRequestProperty(key, value) }

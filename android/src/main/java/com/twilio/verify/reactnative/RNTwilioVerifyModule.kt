@@ -22,6 +22,7 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
+import com.facebook.react.bridge.ReadableType
 import com.twilio.verify.TwilioVerify
 import com.twilio.verify.TwilioVerifyException
 import com.twilio.verify.networking.NetworkException
@@ -210,6 +211,11 @@ class RNTwilioVerifyModule(
     when (mapType(updateChallengePayload.getString("factorType"))) {
       FactorType.PUSH ->
         toUpdatePushChallengePayload(updateChallengePayload)?.let {
+          // Sending without the caller's headers (its auth token) would get a 401 and log the user out.
+          if (!hasOnlyStringValues(updateChallengePayload, "relayHeaders")) {
+            promise.reject(IllegalArgumentException("relayHeaders values must be strings"))
+            return
+          }
           val relayTarget = toRelayTarget(updateChallengePayload, it.factorSid)
           relayTarget?.let { target -> relayNetworkProvider.register(it.challengeSid, target) }
           twilioVerify.updateChallenge(
@@ -235,6 +241,17 @@ class RNTwilioVerifyModule(
         it
       )
     }
+
+  private fun hasOnlyStringValues(map: ReadableMap, key: String): Boolean {
+    if (!map.hasKey(key) || map.isNull(key)) return true
+    if (map.getType(key) != ReadableType.Map) return false
+    val values = map.getMap(key) ?: return true
+    val iterator = values.keySetIterator()
+    while (iterator.hasNextKey()) {
+      if (values.getType(iterator.nextKey()) != ReadableType.String) return false
+    }
+    return true
+  }
 
   private fun toRelayTarget(updateChallengePayload: ReadableMap, factorSid: String) =
     updateChallengePayload.getOptStringValue("relayUrl")?.let { url ->
