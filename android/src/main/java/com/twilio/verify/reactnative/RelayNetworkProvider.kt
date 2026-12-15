@@ -37,8 +37,10 @@ class RelayNetworkProvider : NetworkProvider {
     targets[challengeSid] = target
   }
 
-  fun unregister(challengeSid: String) {
-    targets.remove(challengeSid)
+  // Removes only this call's entry: a second tap on the same challenge may have replaced it, and
+  // dropping that one would send the second call's POST to Twilio.
+  fun unregister(challengeSid: String, target: RelayTarget) {
+    targets.remove(challengeSid, target)
   }
 
   override fun execute(

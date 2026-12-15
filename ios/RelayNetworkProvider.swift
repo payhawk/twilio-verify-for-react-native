@@ -8,10 +8,17 @@ private let challengesSegment = "Challenges"
 private let relayTimeout: TimeInterval = 35
 
 /// Where one challenge update goes instead of Twilio. Held in memory for that call only.
-struct RelayTarget {
+/// A class so `unregister` can tell this call's entry from a later call's for the same challenge.
+final class RelayTarget {
     let url: String
     let headers: [String: String]
     let factorSid: String
+
+    init(url: String, headers: [String: String], factorSid: String) {
+        self.url = url
+        self.headers = headers
+        self.factorSid = factorSid
+    }
 }
 
 /// Sends the SDK's challenge-update POST to the app's backend instead of Twilio, when the caller
@@ -27,10 +34,14 @@ final class RelayNetworkProvider: NetworkProvider {
         targets[challengeSid] = target
     }
 
-    func unregister(challengeSid: String) {
+    // Removes only this call's entry: a second tap on the same challenge may have replaced it, and
+    // dropping that one would send the second call's POST to Twilio.
+    func unregister(challengeSid: String, target: RelayTarget) {
         lock.lock()
         defer { lock.unlock() }
-        targets.removeValue(forKey: challengeSid)
+        if targets[challengeSid] === target {
+            targets.removeValue(forKey: challengeSid)
+        }
     }
 
     func execute(_ urlRequest: URLRequest, success: @escaping SuccessResponseBlock, failure: @escaping FailureBlock) {

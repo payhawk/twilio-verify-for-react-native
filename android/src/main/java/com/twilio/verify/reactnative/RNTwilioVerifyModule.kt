@@ -215,11 +215,11 @@ class RNTwilioVerifyModule(
           twilioVerify.updateChallenge(
             it,
             {
-              if (relayTarget != null) relayNetworkProvider.unregister(it.challengeSid)
+              relayTarget?.let { target -> relayNetworkProvider.unregister(it.challengeSid, target) }
               promise.resolve(null)
             },
             { exception ->
-              if (relayTarget != null) relayNetworkProvider.unregister(it.challengeSid)
+              relayTarget?.let { target -> relayNetworkProvider.unregister(it.challengeSid, target) }
               promise.rejectWithFailureDetail(exception)
             })
         }

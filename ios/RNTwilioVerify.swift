@@ -166,6 +166,11 @@ class RNTwilioVerify: NSObject {
             switch updateChallengePayload["factorType"] as! String {
             case FactorType.push.rawValue:
                 let payload = toUpdatePushChallengePayload(updateChallengePayload: updateChallengePayload)
+                // Sending without the caller's headers (its auth token) would get a 401 and log the user out.
+                if let headers = updateChallengePayload["relayHeaders"], !(headers is [String: String]) {
+                    reject(nil, "relayHeaders values must be strings", nil)
+                    return
+                }
                 let relayTarget = toRelayTarget(updateChallengePayload: updateChallengePayload, factorSid: payload.factorSid)
                 if let target = relayTarget {
                     relayNetworkProvider.register(challengeSid: payload.challengeSid, target: target)
@@ -173,11 +178,11 @@ class RNTwilioVerify: NSObject {
                 let rejectWithFailure = rejectingFailure(reject)
                 verify.updateChallenge(withPayload: payload,
                                        success: {
-                                           if relayTarget != nil { self.relayNetworkProvider.unregister(challengeSid: payload.challengeSid) }
+                                           if let target = relayTarget { self.relayNetworkProvider.unregister(challengeSid: payload.challengeSid, target: target) }
                                            resolve(nil)
                                        },
                                        failure: { error in
-                                           if relayTarget != nil { self.relayNetworkProvider.unregister(challengeSid: payload.challengeSid) }
+                                           if let target = relayTarget { self.relayNetworkProvider.unregister(challengeSid: payload.challengeSid, target: target) }
                                            rejectWithFailure(error)
                                        })
             default:
