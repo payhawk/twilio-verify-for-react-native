@@ -27,13 +27,14 @@ private let causeChainMaxDepth = 5
 class RNTwilioVerify: NSObject {
 
     private var twilioVerify: TwilioVerify?
+    private let relayNetworkProvider = RelayNetworkProvider()
     private var queryMode: String? = nil
 
     private func getOrBuildTwilioVerify() throws -> TwilioVerify {
         if let instance = twilioVerify {
             return instance
         }
-        var builder = TwilioVerifyBuilder()
+        var builder = TwilioVerifyBuilder().setNetworkProvider(relayNetworkProvider)
         if let mode = queryMode {
             switch mode {
             case "strict":
@@ -159,14 +160,26 @@ class RNTwilioVerify: NSObject {
     }
     
     @objc(updateChallenge:withResolver:withRejecter:)
-    func updateChallenge(updateChallengePayload: Dictionary<String, String>, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) -> Void {
+    func updateChallenge(updateChallengePayload: Dictionary<String, Any>, resolve: @escaping RCTPromiseResolveBlock, reject: @escaping RCTPromiseRejectBlock) -> Void {
         do {
             let verify = try getOrBuildTwilioVerify()
-            switch updateChallengePayload["factorType"]! {
+            switch updateChallengePayload["factorType"] as! String {
             case FactorType.push.rawValue:
-                verify.updateChallenge(withPayload: toUpdatePushChallengePayload(updateChallengePayload: updateChallengePayload),
-                                       success: { resolve(nil) },
-                                       failure: rejectingFailure(reject))
+                let payload = toUpdatePushChallengePayload(updateChallengePayload: updateChallengePayload)
+                let relayTarget = toRelayTarget(updateChallengePayload: updateChallengePayload, factorSid: payload.factorSid)
+                if let target = relayTarget {
+                    relayNetworkProvider.register(challengeSid: payload.challengeSid, target: target)
+                }
+                let rejectWithFailure = rejectingFailure(reject)
+                verify.updateChallenge(withPayload: payload,
+                                       success: {
+                                           if relayTarget != nil { self.relayNetworkProvider.unregister(challengeSid: payload.challengeSid) }
+                                           resolve(nil)
+                                       },
+                                       failure: { error in
+                                           if relayTarget != nil { self.relayNetworkProvider.unregister(challengeSid: payload.challengeSid) }
+                                           rejectWithFailure(error)
+                                       })
             default:
                 reject(nil, "Invalid verify factor payload", nil)
             }
@@ -286,10 +299,19 @@ private extension RNTwilioVerify {
                              pageToken: challengeListPayload["pageToken"] as? String)
     }
     
-    func toUpdatePushChallengePayload(updateChallengePayload: Dictionary<String, String>) -> UpdatePushChallengePayload {
-        UpdatePushChallengePayload(factorSid: updateChallengePayload["factorSid"]!,
-                                   challengeSid: updateChallengePayload["challengeSid"]!,
-                                   status: mapStatus(status: updateChallengePayload["status"])!)
+    func toUpdatePushChallengePayload(updateChallengePayload: Dictionary<String, Any>) -> UpdatePushChallengePayload {
+        UpdatePushChallengePayload(factorSid: updateChallengePayload["factorSid"] as! String,
+                                   challengeSid: updateChallengePayload["challengeSid"] as! String,
+                                   status: mapStatus(status: updateChallengePayload["status"] as? String)!)
+    }
+
+    func toRelayTarget(updateChallengePayload: Dictionary<String, Any>, factorSid: String) -> RelayTarget? {
+        guard let relayUrl = updateChallengePayload["relayUrl"] as? String else {
+            return nil
+        }
+        return RelayTarget(url: relayUrl,
+                           headers: updateChallengePayload["relayHeaders"] as? [String: String] ?? [:],
+                           factorSid: factorSid)
     }
     
     func mapStatus(status: String?) -> ChallengeStatus? {

@@ -1,0 +1,130 @@
+import Foundation
+import TwilioVerifySDK
+
+private let authPayloadKey = "AuthPayload"
+private let challengesSegment = "Challenges"
+private let relayTimeout: TimeInterval = 15
+
+/// Where one challenge update goes instead of Twilio. Held in memory for that call only.
+struct RelayTarget {
+    let url: String
+    let headers: [String: String]
+    let factorSid: String
+}
+
+/// Sends the SDK's challenge-update POST to the app's backend instead of Twilio, when the caller
+/// registered a relay for that challenge. Every other request goes to Twilio unchanged.
+final class RelayNetworkProvider: NetworkProvider {
+    private let session = URLSession.shared
+    private let lock = NSLock()
+    private var targets: [String: RelayTarget] = [:]
+
+    func register(challengeSid: String, target: RelayTarget) {
+        lock.lock()
+        defer { lock.unlock() }
+        targets[challengeSid] = target
+    }
+
+    func unregister(challengeSid: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        targets.removeValue(forKey: challengeSid)
+    }
+
+    func execute(_ urlRequest: URLRequest, success: @escaping SuccessResponseBlock, failure: @escaping FailureBlock) {
+        if let (target, authPayload) = relayTarget(for: urlRequest) {
+            relay(target: target, authPayload: authPayload, success: success, failure: failure)
+        } else {
+            passThrough(urlRequest, success: success, failure: failure)
+        }
+    }
+
+    private func relayTarget(for urlRequest: URLRequest) -> (RelayTarget, String)? {
+        guard urlRequest.httpMethod == "POST",
+              let url = urlRequest.url,
+              url.pathComponents.count >= 2,
+              url.pathComponents[url.pathComponents.count - 2] == challengesSegment,
+              let body = urlRequest.httpBody,
+              let authPayload = formValue(authPayloadKey, in: body) else {
+            return nil
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        guard let target = targets[url.lastPathComponent] else {
+            return nil
+        }
+        return (target, authPayload)
+    }
+
+    // The SDK sends the update as a percent-encoded form body.
+    private func formValue(_ name: String, in body: Data) -> String? {
+        guard let form = String(data: body, encoding: .utf8) else {
+            return nil
+        }
+        for pair in form.split(separator: "&") {
+            let parts = pair.split(separator: "=", maxSplits: 1)
+            if parts.count == 2, parts[0] == name {
+                return String(parts[1]).removingPercentEncoding
+            }
+        }
+        return nil
+    }
+
+    private func relay(target: RelayTarget, authPayload: String, success: @escaping SuccessResponseBlock, failure: @escaping FailureBlock) {
+        // The request carries a bearer token, so it never goes over plain HTTP.
+        guard let url = URL(string: target.url), url.scheme == "https" else {
+            failure(NetworkError.invalidURL)
+            return
+        }
+        var request = URLRequest(url: url, timeoutInterval: relayTimeout)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        target.headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
+        do {
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["factorId": target.factorSid, "authPayload": authPayload])
+        } catch {
+            failure(NetworkError.invalidBody)
+            return
+        }
+        session.dataTask(with: request) { data, response, error in
+            if let error = error {
+                failure(error)
+                return
+            }
+            guard let response = response as? HTTPURLResponse else {
+                failure(NetworkError.invalidResponse(errorResponse: data ?? Data()))
+                return
+            }
+            guard response.statusCode < 300 else {
+                // No headers: a 401 with a Date header makes the SDK sync its clock and POST again.
+                failure(NetworkError.failureStatusCode(failureResponse: FailureResponse(statusCode: response.statusCode, errorData: data ?? Data(), headers: [:])))
+                return
+            }
+            // The SDK ignores the body and confirms the update by re-fetching the challenge.
+            success(NetworkResponse(data: Data(), headers: [:]))
+        }.resume()
+    }
+
+    // Same behaviour as the SDK's internal NetworkAdapter, which is not public.
+    private func passThrough(_ urlRequest: URLRequest, success: @escaping SuccessResponseBlock, failure: @escaping FailureBlock) {
+        session.dataTask(with: urlRequest) { data, response, error in
+            if let error = error {
+                failure(error)
+                return
+            }
+            guard let data = data else {
+                failure(NetworkError.invalidData)
+                return
+            }
+            guard let response = response as? HTTPURLResponse else {
+                failure(NetworkError.invalidResponse(errorResponse: data))
+                return
+            }
+            guard response.statusCode < 300 else {
+                failure(NetworkError.failureStatusCode(failureResponse: FailureResponse(statusCode: response.statusCode, errorData: data, headers: response.allHeaderFields)))
+                return
+            }
+            success(NetworkResponse(data: data, headers: response.allHeaderFields))
+        }.resume()
+    }
+}

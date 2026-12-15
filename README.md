@@ -129,6 +129,32 @@ await TwilioVerify.updateChallenge(
 );
 ```
 
+#### Relay
+
+Pass `relayUrl` (and optionally `relayHeaders`) to send the signed update to your own backend
+instead of Twilio, so the backend can check the user's session before forwarding it:
+
+```js
+await TwilioVerify.updateChallenge(
+  new UpdatePushChallengePayload(factorSid, challengeSid, newStatus, relayUrl, {
+    Authorization: `Bearer ${accessToken}`,
+  })
+);
+```
+
+- Only the SDK's challenge-update `POST` for that challenge is redirected. Every other request
+  (enrolment, challenge fetches, factor updates) still goes to Twilio.
+- The redirected request is `POST relayUrl` with `Content-Type: application/json`, the body
+  `{ "factorId": "<factor sid>", "authPayload": "<signed JWT>" }`, and `relayHeaders` verbatim.
+  The SDK's Twilio credentials are not sent. Connect and read timeouts are 15 s each.
+- `relayUrl` must be `https`. URL and headers are kept in memory for that call only.
+- The backend must answer 2xx only after Twilio accepted the payload: the SDK then re-fetches the
+  challenge from Twilio and succeeds only if it shows the requested status. The response body is
+  ignored.
+- A non-2xx answer rejects with `TWILIO_VERIFY_ERROR` and `userInfo.httpStatus` set to the
+  backend's status. The message prefix differs by platform (`{60401}` on Android, `{60404}` on
+  iOS), so branch on `httpStatus`.
+
 ### Get factors
 
 ```js

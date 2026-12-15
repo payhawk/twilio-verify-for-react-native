@@ -30,6 +30,16 @@ import type { UpdateChallengePayload } from './UpdateChallengePayload';
  *   ChallengeStatus.Denied
  * );
  * await TwilioVerify.updateChallenge(denyPayload);
+ *
+ * // Approve through your backend instead of Twilio (see README, "Relay")
+ * const relayPayload = new UpdatePushChallengePayload(
+ *   factorSid,
+ *   challengeSid,
+ *   ChallengeStatus.Approved,
+ *   'https://api.example.com/challenges/123/resolve',
+ *   { Authorization: `Bearer ${accessToken}` }
+ * );
+ * await TwilioVerify.updateChallenge(relayPayload);
  * ```
  */
 export class UpdatePushChallengePayload implements UpdateChallengePayload {
@@ -41,11 +51,15 @@ export class UpdatePushChallengePayload implements UpdateChallengePayload {
    * @param factorSid - The unique identifier (SID) of the factor associated with this challenge. Format: YFXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
    * @param challengeSid - The unique identifier (SID) of the challenge to update. Format: YCXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
    * @param status - The new status for the challenge (e.g., ChallengeStatus.Approved or ChallengeStatus.Denied).
+   * @param relayUrl - Optional. When set, the SDK's update request goes to this HTTPS URL as `POST {factorId, authPayload}` instead of to Twilio.
+   * @param relayHeaders - Optional. Headers sent verbatim with the relayed request. Used only with relayUrl.
    */
   constructor(
     public factorSid: string,
     public challengeSid: string,
-    public status: ChallengeStatus
+    public status: ChallengeStatus,
+    public relayUrl?: string,
+    public relayHeaders?: Record<string, string>
   ) {
     this.factorType = FactorType.Push;
   }

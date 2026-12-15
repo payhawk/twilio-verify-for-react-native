@@ -58,6 +58,7 @@ class RNTwilioVerifyModule(
 ) : ReactContextBaseJavaModule(reactContext) {
 
   private lateinit var twilioVerify: TwilioVerify
+  private val relayNetworkProvider = RelayNetworkProvider()
 
   init {
     initTwilioVerify()
@@ -69,7 +70,9 @@ class RNTwilioVerifyModule(
 
   private fun initTwilioVerify(promise: Promise? = null) {
     try {
-      twilioVerify = TwilioVerify.Builder(reactContext).build()
+      twilioVerify = TwilioVerify.Builder(reactContext)
+        .networkProvider(relayNetworkProvider)
+        .build()
     } catch (exception: Exception) {
       promise?.reject("TWILIO_INIT_ERROR", "Failed to initialize TwilioVerify", exception)
     }
@@ -207,10 +210,18 @@ class RNTwilioVerifyModule(
     when (mapType(updateChallengePayload.getString("factorType"))) {
       FactorType.PUSH ->
         toUpdatePushChallengePayload(updateChallengePayload)?.let {
+          val relayTarget = toRelayTarget(updateChallengePayload, it.factorSid)
+          relayTarget?.let { target -> relayNetworkProvider.register(it.challengeSid, target) }
           twilioVerify.updateChallenge(
             it,
-            { promise.resolve(null) },
-            { exception -> promise.rejectWithFailureDetail(exception) })
+            {
+              if (relayTarget != null) relayNetworkProvider.unregister(it.challengeSid)
+              promise.resolve(null)
+            },
+            { exception ->
+              if (relayTarget != null) relayNetworkProvider.unregister(it.challengeSid)
+              promise.rejectWithFailureDetail(exception)
+            })
         }
       else -> promise.reject(IllegalArgumentException("Invalid update challenge payload"))
     }
@@ -223,6 +234,11 @@ class RNTwilioVerifyModule(
         updateChallengePayload.getStringValue("challengeSid"),
         it
       )
+    }
+
+  private fun toRelayTarget(updateChallengePayload: ReadableMap, factorSid: String) =
+    updateChallengePayload.getOptStringValue("relayUrl")?.let { url ->
+      RelayTarget(url, toStringMap(updateChallengePayload.getMap("relayHeaders")) ?: emptyMap(), factorSid)
     }
 
   @ReactMethod
