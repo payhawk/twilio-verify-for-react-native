@@ -33,7 +33,12 @@ class RelayNetworkProvider : NetworkProvider {
   private val delegate = NetworkAdapter()
   private val targets = ConcurrentHashMap<String, RelayTarget>()
 
+  // Challenges that were ever relayed: their update must never reach Twilio, even when an
+  // overlapping call (double tap) removed the entry first. Kept for the process lifetime.
+  private val relayRequired = ConcurrentHashMap.newKeySet<String>()
+
   fun register(challengeSid: String, target: RelayTarget) {
+    relayRequired.add(challengeSid)
     targets[challengeSid] = target
   }
 
@@ -50,18 +55,23 @@ class RelayNetworkProvider : NetworkProvider {
   ) {
     val authPayload = request.body?.get(AUTH_PAYLOAD_KEY) as? String
     val segments = request.url.path.trimEnd('/').split('/')
-    val target = if (
+    val challengeSid = if (
       request.httpMethod == HttpMethod.Post &&
-      authPayload != null &&
       segments.size >= 2 &&
       segments[segments.size - 2] == CHALLENGES_SEGMENT
-    ) targets[segments.last()] else null
+    ) segments.last() else null
 
-    if (target == null || authPayload == null) {
+    if (challengeSid == null || authPayload == null) {
       delegate.execute(request, success, error)
       return
     }
-    relay(target, authPayload, success, error)
+    val target = targets[challengeSid]
+    when {
+      target != null -> relay(target, authPayload, success, error)
+      challengeSid in relayRequired ->
+        error(NetworkException(IllegalStateException("Relay no longer registered for this challenge")))
+      else -> delegate.execute(request, success, error)
+    }
   }
 
   private fun relay(

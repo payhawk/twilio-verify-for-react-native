@@ -27,10 +27,14 @@ final class RelayNetworkProvider: NetworkProvider {
     private let session = URLSession.shared
     private let lock = NSLock()
     private var targets: [String: RelayTarget] = [:]
+    // Challenges that were ever relayed: their update must never reach Twilio, even when an
+    // overlapping call (double tap) removed the entry first. Kept for the process lifetime.
+    private var relayRequired: Set<String> = []
 
     func register(challengeSid: String, target: RelayTarget) {
         lock.lock()
         defer { lock.unlock() }
+        relayRequired.insert(challengeSid)
         targets[challengeSid] = target
     }
 
@@ -45,28 +49,38 @@ final class RelayNetworkProvider: NetworkProvider {
     }
 
     func execute(_ urlRequest: URLRequest, success: @escaping SuccessResponseBlock, failure: @escaping FailureBlock) {
-        if let (target, authPayload) = relayTarget(for: urlRequest) {
+        switch route(for: urlRequest) {
+        case .relay(let target, let authPayload):
             relay(target: target, authPayload: authPayload, success: success, failure: failure)
-        } else {
+        case .refuse:
+            failure(URLError(.cancelled))
+        case .passThrough:
             passThrough(urlRequest, success: success, failure: failure)
         }
     }
 
-    private func relayTarget(for urlRequest: URLRequest) -> (RelayTarget, String)? {
+    private enum Route {
+        case relay(RelayTarget, String)
+        case refuse
+        case passThrough
+    }
+
+    private func route(for urlRequest: URLRequest) -> Route {
         guard urlRequest.httpMethod == "POST",
               let url = urlRequest.url,
               url.pathComponents.count >= 2,
               url.pathComponents[url.pathComponents.count - 2] == challengesSegment,
               let body = urlRequest.httpBody,
               let authPayload = formValue(authPayloadKey, in: body) else {
-            return nil
+            return .passThrough
         }
         lock.lock()
         defer { lock.unlock() }
-        guard let target = targets[url.lastPathComponent] else {
-            return nil
+        let challengeSid = url.lastPathComponent
+        if let target = targets[challengeSid] {
+            return .relay(target, authPayload)
         }
-        return (target, authPayload)
+        return relayRequired.contains(challengeSid) ? .refuse : .passThrough
     }
 
     // The SDK sends the update as a percent-encoded form body.
