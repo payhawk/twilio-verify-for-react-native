@@ -3,7 +3,9 @@ import TwilioVerifySDK
 
 private let authPayloadKey = "AuthPayload"
 private let challengesSegment = "Challenges"
-private let relayTimeout: TimeInterval = 15
+// URLRequest has one idle timeout for connect and read. Above the backend's ~30 s Twilio call,
+// so a slow Twilio answer arrives as a status, not a timeout.
+private let relayTimeout: TimeInterval = 35
 
 /// Where one challenge update goes instead of Twilio. Held in memory for that call only.
 struct RelayTarget {

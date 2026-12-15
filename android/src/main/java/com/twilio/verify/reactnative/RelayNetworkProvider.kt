@@ -14,7 +14,9 @@ import java.util.concurrent.ConcurrentHashMap
 
 private const val AUTH_PAYLOAD_KEY = "AuthPayload"
 private const val CHALLENGES_SEGMENT = "Challenges"
-private const val RELAY_TIMEOUT_MS = 15_000
+private const val RELAY_CONNECT_TIMEOUT_MS = 15_000
+// Above the backend's ~30 s Twilio call, so a slow Twilio answer arrives as a status, not a timeout.
+private const val RELAY_READ_TIMEOUT_MS = 35_000
 
 /** Where one challenge update goes instead of Twilio. Held in memory for that call only. */
 class RelayTarget(
@@ -88,8 +90,8 @@ class RelayNetworkProvider : NetworkProvider {
     val connection = url.openConnection() as HttpURLConnection
     try {
       connection.requestMethod = HttpMethod.Post.method
-      connection.connectTimeout = RELAY_TIMEOUT_MS
-      connection.readTimeout = RELAY_TIMEOUT_MS
+      connection.connectTimeout = RELAY_CONNECT_TIMEOUT_MS
+      connection.readTimeout = RELAY_READ_TIMEOUT_MS
       connection.doOutput = true
       connection.setRequestProperty("Content-Type", "application/json")
       target.headers.forEach { (key, value) -> connection.setRequestProperty(key, value) }

@@ -146,7 +146,7 @@ await TwilioVerify.updateChallenge(
   (enrolment, challenge fetches, factor updates) still goes to Twilio.
 - The redirected request is `POST relayUrl` with `Content-Type: application/json`, the body
   `{ "factorId": "<factor sid>", "authPayload": "<signed JWT>" }`, and `relayHeaders` verbatim.
-  The SDK's Twilio credentials are not sent. Connect and read timeouts are 15 s each.
+  The SDK's Twilio credentials are not sent. Timeouts: connect 15 s and read 35 s on Android; 35 s idle on iOS. Keep your backend's own upstream call under 30 s.
 - `relayUrl` must be `https`. URL and headers are kept in memory for that call only.
 - The backend must answer 2xx only after Twilio accepted the payload: the SDK then re-fetches the
   challenge from Twilio and succeeds only if it shows the requested status. The response body is
