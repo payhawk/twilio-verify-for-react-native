@@ -114,7 +114,7 @@ final class RelayNetworkProvider: NetworkProvider {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         target.headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
         do {
-            request.httpBody = try JSONSerialization.data(withJSONObject: ["factorId": target.factorSid, "authPayload": authPayload])
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["deviceId": target.factorSid, "proof": authPayload])
         } catch {
             failure(NetworkError.invalidBody)
             return

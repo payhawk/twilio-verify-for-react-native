@@ -107,8 +107,8 @@ class RelayNetworkProvider : NetworkProvider {
       connection.setRequestProperty("Content-Type", "application/json")
       target.headers.forEach { (key, value) -> connection.setRequestProperty(key, value) }
       val body = JSONObject()
-        .put("factorId", target.factorSid)
-        .put("authPayload", authPayload)
+        .put("deviceId", target.factorSid)
+        .put("proof", authPayload)
         .toString()
       connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
 
