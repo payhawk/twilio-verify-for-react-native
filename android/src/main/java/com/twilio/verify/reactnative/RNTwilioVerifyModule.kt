@@ -41,6 +41,7 @@ import com.twilio.verify.models.PushFactorPayload
 import com.twilio.verify.models.UpdatePushChallengePayload
 import com.twilio.verify.models.UpdatePushFactorPayload
 import com.twilio.verify.models.VerifyPushFactorPayload
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -215,6 +216,13 @@ class RNTwilioVerifyModule(
           if (!hasOnlyStringValues(updateChallengePayload, "relayHeaders")) {
             promise.reject(IllegalArgumentException("relayHeaders values must be strings"))
             return
+          }
+          // The relay carries the caller's auth token, so plain HTTP is refused up front.
+          updateChallengePayload.getOptStringValue("relayUrl")?.let { url ->
+            if (runCatching { URL(url).protocol }.getOrNull() != "https") {
+              promise.reject(IllegalArgumentException("relayUrl must be an https URL"))
+              return
+            }
           }
           val relayTarget = toRelayTarget(updateChallengePayload, it.factorSid)
           relayTarget?.let { target -> relayNetworkProvider.register(it.challengeSid, target) }

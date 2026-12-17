@@ -53,22 +53,35 @@ class RelayNetworkProvider : NetworkProvider {
     success: (response: Response) -> Unit,
     error: (NetworkException) -> Unit
   ) {
-    val authPayload = request.body?.get(AUTH_PAYLOAD_KEY) as? String
-    val segments = request.url.path.trimEnd('/').split('/')
-    val challengeSid = if (
-      request.httpMethod == HttpMethod.Post &&
-      segments.size >= 2 &&
-      segments[segments.size - 2] == CHALLENGES_SEGMENT
-    ) segments.last() else null
-
-    val target = challengeSid?.let { targets[it] }
-    when {
-      challengeSid == null || (target == null && challengeSid !in relayRequired) ->
-        delegate.execute(request, success, error)
-      target != null && authPayload != null -> relay(target, authPayload, success, error)
-      // A relayed challenge's POST never reaches Twilio: no entry left, or an SDK body we don't know.
-      else -> error(NetworkException(IllegalStateException("Relay refused this challenge update")))
+    when (val route = route(request)) {
+      is Route.PassThrough -> delegate.execute(request, success, error)
+      is Route.Relay -> relay(route.target, route.authPayload, success, error)
+      is Route.Refuse -> error(NetworkException(IllegalStateException("Relay refused this challenge update")))
     }
+  }
+
+  internal sealed class Route {
+    object PassThrough : Route()
+    object Refuse : Route()
+    class Relay(val target: RelayTarget, val authPayload: String) : Route()
+  }
+
+  internal fun route(request: Request): Route {
+    val segments = request.url.path.trimEnd('/').split('/')
+    if (request.httpMethod != HttpMethod.Post ||
+      segments.size < 2 ||
+      segments[segments.size - 2] != CHALLENGES_SEGMENT
+    ) {
+      return Route.PassThrough
+    }
+    val challengeSid = segments.last()
+    val target = targets[challengeSid]
+    if (target == null && challengeSid !in relayRequired) {
+      return Route.PassThrough
+    }
+    // A relayed challenge's POST never reaches Twilio: no entry left, or an SDK body we don't know.
+    val authPayload = request.body?.get(AUTH_PAYLOAD_KEY) as? String
+    return if (target != null && authPayload != null) Route.Relay(target, authPayload) else Route.Refuse
   }
 
   private fun relay(
@@ -104,8 +117,9 @@ class RelayNetworkProvider : NetworkProvider {
       // A redirect would carry the caller's headers to a URL it never chose.
       connection.instanceFollowRedirects = false
       connection.doOutput = true
-      connection.setRequestProperty("Content-Type", "application/json")
       target.headers.forEach { (key, value) -> connection.setRequestProperty(key, value) }
+      // Set last so a caller header can't replace it.
+      connection.setRequestProperty("Content-Type", "application/json")
       val body = JSONObject()
         .put("deviceId", target.factorSid)
         .put("proof", authPayload)
@@ -113,7 +127,8 @@ class RelayNetworkProvider : NetworkProvider {
       connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
 
       val statusCode = connection.responseCode
-      if (statusCode < 300) {
+      // -1 means no valid HTTP response.
+      if (statusCode in 200..299) {
         return null
       }
       val errorBody = connection.errorStream?.bufferedReader()?.use { it.readText() } ?: ""

@@ -25,6 +25,8 @@ final class RelayTarget {
 /// registered a relay for that challenge. Every other request goes to Twilio unchanged.
 final class RelayNetworkProvider: NetworkProvider {
     private let session = URLSession.shared
+    // A redirect would carry the caller's headers to a URL it never chose.
+    private let relaySession = URLSession(configuration: .default, delegate: RedirectRefuser(), delegateQueue: nil)
     private let lock = NSLock()
     private var targets: [String: RelayTarget] = [:]
     // Challenges that were ever relayed: their update must never reach Twilio, even when an
@@ -111,15 +113,16 @@ final class RelayNetworkProvider: NetworkProvider {
         }
         var request = URLRequest(url: url, timeoutInterval: relayTimeout)
         request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         target.headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
+        // Set last so a caller header can't replace it.
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         do {
             request.httpBody = try JSONSerialization.data(withJSONObject: ["deviceId": target.factorSid, "proof": authPayload])
         } catch {
             failure(NetworkError.invalidBody)
             return
         }
-        session.dataTask(with: request) { data, response, error in
+        relaySession.dataTask(with: request) { data, response, error in
             if let error = error {
                 failure(error)
                 return
@@ -159,5 +162,13 @@ final class RelayNetworkProvider: NetworkProvider {
             }
             success(NetworkResponse(data: data, headers: response.allHeaderFields))
         }.resume()
+    }
+}
+
+/// Completes the task with the 3xx response itself, which the relay reports as a failure.
+private final class RedirectRefuser: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }

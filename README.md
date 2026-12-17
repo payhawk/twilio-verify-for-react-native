@@ -147,7 +147,10 @@ await TwilioVerify.updateChallenge(
 - The redirected request is `POST relayUrl` with `Content-Type: application/json`, the body
   `{ "deviceId": "<factor sid>", "proof": "<signed JWT>" }`, and `relayHeaders` verbatim.
   The SDK's Twilio credentials are not sent. Timeouts: connect 15 s and read 35 s on Android; 35 s idle on iOS. Keep your backend's own upstream call under 30 s.
-- `relayUrl` must be `https`. URL and headers are kept in memory for that call only.
+- `relayUrl` must be `https`; any other URL rejects the call at once. URL and headers are kept in
+  memory for that call only. A missing or `null` `relayHeaders` sends no extra headers; any
+  non-string header value rejects the call. `relayHeaders` can't override `Content-Type`.
+- Redirects from `relayUrl` are not followed: a 3xx answer is a failure.
 - The backend must answer 2xx only after Twilio accepted the payload: the SDK then re-fetches the
   challenge from Twilio and succeeds only if it shows the requested status. The response body is
   ignored.

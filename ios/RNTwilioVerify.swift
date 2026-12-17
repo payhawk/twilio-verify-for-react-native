@@ -167,8 +167,14 @@ class RNTwilioVerify: NSObject {
             case FactorType.push.rawValue:
                 let payload = toUpdatePushChallengePayload(updateChallengePayload: updateChallengePayload)
                 // Sending without the caller's headers (its auth token) would get a 401 and log the user out.
-                if let headers = updateChallengePayload["relayHeaders"], !(headers is [String: String]) {
+                // null means no headers, as on Android.
+                if let headers = updateChallengePayload["relayHeaders"], !(headers is NSNull), !(headers is [String: String]) {
                     reject(nil, "relayHeaders values must be strings", nil)
+                    return
+                }
+                // The relay carries the caller's auth token, so plain HTTP is refused up front.
+                if let relayUrl = updateChallengePayload["relayUrl"] as? String, URL(string: relayUrl)?.scheme != "https" {
+                    reject(nil, "relayUrl must be an https URL", nil)
                     return
                 }
                 let relayTarget = toRelayTarget(updateChallengePayload: updateChallengePayload, factorSid: payload.factorSid)
