@@ -364,6 +364,34 @@ describe('TwilioVerify.updateChallenge', () => {
     expect(mockUpdateChallenge).toHaveBeenCalledWith(payload);
   });
 
+  it('should leave relay fields undefined when not given', () => {
+    expect(payload.relayUrl).toBeUndefined();
+    expect(payload.relayHeaders).toBeUndefined();
+  });
+
+  it('should pass relay fields to native updateChallenge', async () => {
+    mockUpdateChallenge.mockResolvedValue(undefined);
+    const relayPayload = new UpdatePushChallengePayload(
+      'YF1234567890',
+      'YC1234567890',
+      ChallengeStatus.Approved,
+      'https://api.example.com/challenges/resolve',
+      { Authorization: 'Bearer token' }
+    );
+
+    await TwilioVerify.updateChallenge(relayPayload);
+
+    expect(mockUpdateChallenge).toHaveBeenCalledWith(
+      expect.objectContaining({
+        factorSid: 'YF1234567890',
+        challengeSid: 'YC1234567890',
+        status: ChallengeStatus.Approved,
+        relayUrl: 'https://api.example.com/challenges/resolve',
+        relayHeaders: { Authorization: 'Bearer token' },
+      })
+    );
+  });
+
   it('should reject with INIT_ERROR when SDK fails to initialize', async () => {
     mockUpdateChallenge.mockRejectedValue({
       code: 'INIT_ERROR',

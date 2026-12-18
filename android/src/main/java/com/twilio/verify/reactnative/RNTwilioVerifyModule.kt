@@ -58,6 +58,7 @@ class RNTwilioVerifyModule(
 ) : ReactContextBaseJavaModule(reactContext) {
 
   private lateinit var twilioVerify: TwilioVerify
+  private val relayNetworkProvider = RelayNetworkProvider()
 
   init {
     initTwilioVerify()
@@ -69,7 +70,9 @@ class RNTwilioVerifyModule(
 
   private fun initTwilioVerify(promise: Promise? = null) {
     try {
-      twilioVerify = TwilioVerify.Builder(reactContext).build()
+      twilioVerify = TwilioVerify.Builder(reactContext)
+        .networkProvider(relayNetworkProvider)
+        .build()
     } catch (exception: Exception) {
       promise?.reject("TWILIO_INIT_ERROR", "Failed to initialize TwilioVerify", exception)
     }
@@ -207,10 +210,21 @@ class RNTwilioVerifyModule(
     when (mapType(updateChallengePayload.getString("factorType"))) {
       FactorType.PUSH ->
         toUpdatePushChallengePayload(updateChallengePayload)?.let {
+          val relayTarget = try {
+            RelayTarget.from(updateChallengePayload.toHashMap(), it.factorSid)
+          } catch (e: IllegalArgumentException) {
+            promise.reject(e)
+            return
+          }
+          relayTarget?.let { target -> relayNetworkProvider.register(it.challengeSid, target) }
+          val settle = { complete: () -> Unit ->
+            relayTarget?.let { target -> relayNetworkProvider.unregister(it.challengeSid, target) }
+            complete()
+          }
           twilioVerify.updateChallenge(
             it,
-            { promise.resolve(null) },
-            { exception -> promise.rejectWithFailureDetail(exception) })
+            { settle { promise.resolve(null) } },
+            { exception -> settle { promise.rejectWithFailureDetail(exception) } })
         }
       else -> promise.reject(IllegalArgumentException("Invalid update challenge payload"))
     }
