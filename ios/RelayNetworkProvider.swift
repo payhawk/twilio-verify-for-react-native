@@ -10,15 +10,44 @@ private let relayTimeout: TimeInterval = 35
 /// Where one challenge update goes instead of Twilio. Held in memory for that call only.
 /// A class so `unregister` can tell this call's entry from a later call's for the same challenge.
 final class RelayTarget {
-    let url: String
+    let url: URL
     let headers: [String: String]
     let factorSid: String
 
-    init(url: String, headers: [String: String], factorSid: String) {
+    init(url: URL, headers: [String: String], factorSid: String) {
         self.url = url
         self.headers = headers
         self.factorSid = factorSid
     }
+
+    /// Reads the relay fields of an updateChallenge payload. Returns nil when it has no relayUrl.
+    /// Throws when relayHeaders is not a map of strings or relayUrl is not https.
+    static func from(payload: [String: Any], factorSid: String) throws -> RelayTarget? {
+        // Sending without the caller's headers (its auth token) would get a 401 and log the user out.
+        let headers: [String: String]
+        switch payload["relayHeaders"] {
+        case nil, is NSNull:
+            headers = [:]
+        case let value as [String: String]:
+            headers = value
+        default:
+            throw RelayPayloadError(message: "relayHeaders values must be strings")
+        }
+        guard let relayUrl = payload["relayUrl"], !(relayUrl is NSNull) else {
+            return nil
+        }
+        // The relay carries the caller's auth token, so it never goes over plain HTTP.
+        guard let urlString = relayUrl as? String,
+              let url = URL(string: urlString),
+              url.scheme?.lowercased() == "https" else {
+            throw RelayPayloadError(message: "relayUrl must be an https URL")
+        }
+        return RelayTarget(url: url, headers: headers, factorSid: factorSid)
+    }
+}
+
+struct RelayPayloadError: Error {
+    let message: String
 }
 
 /// Sends the SDK's challenge-update POST to the app's backend instead of Twilio, when the caller
@@ -106,12 +135,7 @@ final class RelayNetworkProvider: NetworkProvider {
     }
 
     private func relay(target: RelayTarget, authPayload: String, success: @escaping SuccessResponseBlock, failure: @escaping FailureBlock) {
-        // The request carries a bearer token, so it never goes over plain HTTP.
-        guard let url = URL(string: target.url), url.scheme == "https" else {
-            failure(NetworkError.invalidURL)
-            return
-        }
-        var request = URLRequest(url: url, timeoutInterval: relayTimeout)
+        var request = URLRequest(url: target.url, timeoutInterval: relayTimeout)
         request.httpMethod = "POST"
         target.headers.forEach { request.setValue($0.value, forHTTPHeaderField: $0.key) }
         // Set last so a caller header can't replace it.

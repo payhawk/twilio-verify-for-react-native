@@ -20,10 +20,33 @@ private const val RELAY_READ_TIMEOUT_MS = 35_000
 
 /** Where one challenge update goes instead of Twilio. Held in memory for that call only. */
 class RelayTarget(
-  val url: String,
+  val url: URL,
   val headers: Map<String, String>,
   val factorSid: String
-)
+) {
+  companion object {
+    /**
+     * Reads the relay fields of an updateChallenge payload. Returns null when it has no relayUrl.
+     * @throws IllegalArgumentException when relayHeaders is not a map of strings or relayUrl is not https.
+     */
+    fun from(payload: Map<String, Any?>, factorSid: String): RelayTarget? {
+      // Sending without the caller's headers (its auth token) would get a 401 and log the user out.
+      val headers = when (val value = payload["relayHeaders"]) {
+        null -> emptyMap()
+        is Map<*, *> -> value.entries.associate { (key, header) ->
+          require(key is String && header is String) { "relayHeaders values must be strings" }
+          key to header
+        }
+        else -> throw IllegalArgumentException("relayHeaders values must be strings")
+      }
+      val relayUrl = payload["relayUrl"] ?: return null
+      // The relay carries the caller's auth token, so it never goes over plain HTTP.
+      val url = (relayUrl as? String)?.let { runCatching { URL(it) }.getOrNull() }
+      require(url?.protocol == "https") { "relayUrl must be an https URL" }
+      return RelayTarget(url!!, headers, factorSid)
+    }
+  }
+}
 
 /**
  * Sends the SDK's challenge-update POST to the app's backend instead of Twilio, when the caller
@@ -106,10 +129,7 @@ class RelayNetworkProvider : NetworkProvider {
 
   /** Returns null on a 2xx answer, otherwise the failure to report to the SDK. */
   private fun post(target: RelayTarget, authPayload: String): NetworkException? {
-    val url = URL(target.url)
-    // The request carries a bearer token, so it never goes over plain HTTP.
-    require(url.protocol == "https") { "Relay URL must use https" }
-    val connection = url.openConnection() as HttpURLConnection
+    val connection = target.url.openConnection() as HttpURLConnection
     try {
       connection.requestMethod = HttpMethod.Post.method
       connection.connectTimeout = RELAY_CONNECT_TIMEOUT_MS

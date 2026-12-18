@@ -166,31 +166,24 @@ class RNTwilioVerify: NSObject {
             switch updateChallengePayload["factorType"] as! String {
             case FactorType.push.rawValue:
                 let payload = toUpdatePushChallengePayload(updateChallengePayload: updateChallengePayload)
-                // Sending without the caller's headers (its auth token) would get a 401 and log the user out.
-                // null means no headers, as on Android.
-                if let headers = updateChallengePayload["relayHeaders"], !(headers is NSNull), !(headers is [String: String]) {
-                    reject(nil, "relayHeaders values must be strings", nil)
+                let relayTarget: RelayTarget?
+                do {
+                    relayTarget = try RelayTarget.from(payload: updateChallengePayload, factorSid: payload.factorSid)
+                } catch let error as RelayPayloadError {
+                    reject(nil, error.message, nil)
                     return
                 }
-                // The relay carries the caller's auth token, so plain HTTP is refused up front.
-                if let relayUrl = updateChallengePayload["relayUrl"] as? String, URL(string: relayUrl)?.scheme != "https" {
-                    reject(nil, "relayUrl must be an https URL", nil)
-                    return
-                }
-                let relayTarget = toRelayTarget(updateChallengePayload: updateChallengePayload, factorSid: payload.factorSid)
                 if let target = relayTarget {
                     relayNetworkProvider.register(challengeSid: payload.challengeSid, target: target)
                 }
+                let settle = { (complete: () -> Void) in
+                    if let target = relayTarget { self.relayNetworkProvider.unregister(challengeSid: payload.challengeSid, target: target) }
+                    complete()
+                }
                 let rejectWithFailure = rejectingFailure(reject)
                 verify.updateChallenge(withPayload: payload,
-                                       success: {
-                                           if let target = relayTarget { self.relayNetworkProvider.unregister(challengeSid: payload.challengeSid, target: target) }
-                                           resolve(nil)
-                                       },
-                                       failure: { error in
-                                           if let target = relayTarget { self.relayNetworkProvider.unregister(challengeSid: payload.challengeSid, target: target) }
-                                           rejectWithFailure(error)
-                                       })
+                                       success: { settle { resolve(nil) } },
+                                       failure: { error in settle { rejectWithFailure(error) } })
             default:
                 reject(nil, "Invalid verify factor payload", nil)
             }
@@ -316,15 +309,6 @@ private extension RNTwilioVerify {
                                    status: mapStatus(status: updateChallengePayload["status"] as? String)!)
     }
 
-    func toRelayTarget(updateChallengePayload: Dictionary<String, Any>, factorSid: String) -> RelayTarget? {
-        guard let relayUrl = updateChallengePayload["relayUrl"] as? String else {
-            return nil
-        }
-        return RelayTarget(url: relayUrl,
-                           headers: updateChallengePayload["relayHeaders"] as? [String: String] ?? [:],
-                           factorSid: factorSid)
-    }
-    
     func mapStatus(status: String?) -> ChallengeStatus? {
         if let status = status {
             return ChallengeStatus(rawValue: status)

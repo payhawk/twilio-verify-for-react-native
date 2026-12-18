@@ -22,7 +22,6 @@ import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.bridge.ReactContextBaseJavaModule
 import com.facebook.react.bridge.ReactMethod
 import com.facebook.react.bridge.ReadableMap
-import com.facebook.react.bridge.ReadableType
 import com.twilio.verify.TwilioVerify
 import com.twilio.verify.TwilioVerifyException
 import com.twilio.verify.networking.NetworkException
@@ -41,7 +40,6 @@ import com.twilio.verify.models.PushFactorPayload
 import com.twilio.verify.models.UpdatePushChallengePayload
 import com.twilio.verify.models.UpdatePushFactorPayload
 import com.twilio.verify.models.VerifyPushFactorPayload
-import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -212,30 +210,21 @@ class RNTwilioVerifyModule(
     when (mapType(updateChallengePayload.getString("factorType"))) {
       FactorType.PUSH ->
         toUpdatePushChallengePayload(updateChallengePayload)?.let {
-          // Sending without the caller's headers (its auth token) would get a 401 and log the user out.
-          if (!hasOnlyStringValues(updateChallengePayload, "relayHeaders")) {
-            promise.reject(IllegalArgumentException("relayHeaders values must be strings"))
+          val relayTarget = try {
+            RelayTarget.from(updateChallengePayload.toHashMap(), it.factorSid)
+          } catch (e: IllegalArgumentException) {
+            promise.reject(e)
             return
           }
-          // The relay carries the caller's auth token, so plain HTTP is refused up front.
-          updateChallengePayload.getOptStringValue("relayUrl")?.let { url ->
-            if (runCatching { URL(url).protocol }.getOrNull() != "https") {
-              promise.reject(IllegalArgumentException("relayUrl must be an https URL"))
-              return
-            }
-          }
-          val relayTarget = toRelayTarget(updateChallengePayload, it.factorSid)
           relayTarget?.let { target -> relayNetworkProvider.register(it.challengeSid, target) }
+          val settle = { complete: () -> Unit ->
+            relayTarget?.let { target -> relayNetworkProvider.unregister(it.challengeSid, target) }
+            complete()
+          }
           twilioVerify.updateChallenge(
             it,
-            {
-              relayTarget?.let { target -> relayNetworkProvider.unregister(it.challengeSid, target) }
-              promise.resolve(null)
-            },
-            { exception ->
-              relayTarget?.let { target -> relayNetworkProvider.unregister(it.challengeSid, target) }
-              promise.rejectWithFailureDetail(exception)
-            })
+            { settle { promise.resolve(null) } },
+            { exception -> settle { promise.rejectWithFailureDetail(exception) } })
         }
       else -> promise.reject(IllegalArgumentException("Invalid update challenge payload"))
     }
@@ -248,22 +237,6 @@ class RNTwilioVerifyModule(
         updateChallengePayload.getStringValue("challengeSid"),
         it
       )
-    }
-
-  private fun hasOnlyStringValues(map: ReadableMap, key: String): Boolean {
-    if (!map.hasKey(key) || map.isNull(key)) return true
-    if (map.getType(key) != ReadableType.Map) return false
-    val values = map.getMap(key) ?: return true
-    val iterator = values.keySetIterator()
-    while (iterator.hasNextKey()) {
-      if (values.getType(iterator.nextKey()) != ReadableType.String) return false
-    }
-    return true
-  }
-
-  private fun toRelayTarget(updateChallengePayload: ReadableMap, factorSid: String) =
-    updateChallengePayload.getOptStringValue("relayUrl")?.let { url ->
-      RelayTarget(url, toStringMap(updateChallengePayload.getMap("relayHeaders")) ?: emptyMap(), factorSid)
     }
 
   @ReactMethod

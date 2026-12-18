@@ -13,7 +13,7 @@ private const val CHALLENGE_URL =
 
 class RelayNetworkProviderTest {
   private val provider = RelayNetworkProvider()
-  private val target = RelayTarget("https://api.example.com/resolve", mapOf("Authorization" to "Bearer t"), "YF0")
+  private val target = RelayTarget(URL("https://api.example.com/resolve"), mapOf("Authorization" to "Bearer t"), "YF0")
 
   private fun request(
     method: HttpMethod = HttpMethod.Post,
